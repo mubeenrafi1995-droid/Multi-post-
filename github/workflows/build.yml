@@ -1,0 +1,51 @@
+name: Unpack and Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip
+        run: |
+          if ls *.zip >/dev/null 2>&1; then
+            for z in *.zip; do unzip -q -o "$z" -d _unz; done
+            rm -f *.zip
+            top=$(find _unz -mindepth 1 -maxdepth 1 -type d | head -n1)
+            cp -r "$top"/app "$top"/build.gradle.kts "$top"/settings.gradle.kts "$top"/gradle.properties "$top"/debug.keystore.b64 .
+            rm -rf _unz
+            git config user.name "github-actions"
+            git config user.email "actions@github.com"
+            git add -A
+            git commit -m "Unpack project"
+            git push
+          fi
+      - name: Restore signing key
+        run: |
+          mkdir -p ~/.android
+          if [ -f debug.keystore.b64 ]; then
+            base64 -d debug.keystore.b64 > ~/.android/debug.keystore
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APK
+          path: app/build/outputs/apk/debug/*.apk
+      - name: Publish APK as a release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          files: app/build/outputs/apk/debug/*.apk
+          make_latest: true
