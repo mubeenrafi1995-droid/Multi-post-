@@ -22,6 +22,28 @@ function findClickable(label,exact){
   if(exact?(t===l||a===l):(t.indexOf(l)===0||a.indexOf(l)===0))return el;}
  return null;
 }
+function findLocBtn(){
+ var c=document.querySelectorAll('div[role="button"],button,span[role="button"],a[role="button"],div[role="menuitem"],[aria-label]'),i,best=null;
+ for(i=0;i<c.length;i++){var el=c[i];
+  if(!vis(el)||el.tagName==='INPUT'||el.getAttribute('contenteditable')==='true'||el.getAttribute('role')==='textbox')continue;
+  var a=(el.getAttribute('aria-label')||'').replace(/\u2019/g,"'").toLowerCase().trim(),t=txt(el).toLowerCase();
+  var lab=a||t;
+  if(!lab||lab.length>40)continue;
+  if(/\b(location|check.?in)\b/.test(lab)||/\b(location|check.?in)\b/.test(t.length<=40?t:'')){
+   var isBtn=el.getAttribute('role')==='button'||el.tagName==='BUTTON';
+   if(isBtn)return el;
+   if(!best)best=el;
+  }
+ }
+ return best;
+}
+function btnLabels(){
+ var c=document.querySelectorAll('div[role="button"],button,[aria-label]'),o=[],seen={};
+ for(var i=0;i<c.length&&o.length<25;i++){var el=c[i];if(!vis(el))continue;
+  var a=(el.getAttribute('aria-label')||txt(el)||'').trim().slice(0,25);
+  if(a&&!seen[a]){seen[a]=1;o.push(a);}}
+ return o.join(' | ');
+}
 async function realClick(el){
  el.scrollIntoView({block:'center'});await sleep(300);
  var r=el.getBoundingClientRect(),o={bubbles:true,cancelable:true,view:window,clientX:r.left+r.width/2,clientY:r.top+r.height/2};
@@ -29,7 +51,7 @@ async function realClick(el){
  el.dispatchEvent(new PointerEvent('pointerup',Object.assign({isPrimary:true},o)));el.dispatchEvent(new MouseEvent('mouseup',o));el.click();
 }
 async function tapEl(el){
- el.scrollIntoView({block:'center'});await sleep(400);
+ el.scrollIntoView({block:'center'});await sleep(250);
  var vv=window.visualViewport,iw=vv?vv.width:window.innerWidth,ih=vv?vv.height:window.innerHeight;
  var ox=vv?vv.offsetLeft:0,oy=vv?vv.offsetTop:0;
  var r=el.getBoundingClientRect();
@@ -38,7 +60,7 @@ async function tapEl(el){
  var ok=false;
  try{ok=B.tap(TAB,(l+rt)/2,(t+b)/2,iw);}catch(e){}
  if(!ok){await realClick(el);return;}
- await sleep(600);
+ await sleep(400);
 }
 function findEditor(){
  var els=document.querySelectorAll('div[role="textbox"][contenteditable="true"]'),fallback=null,i;
@@ -90,7 +112,7 @@ function chooseOption(cand,name){
  }
  return 0;
 }
-function locationDone(){return !locInput()&&!findClickable('location',true);}
+function locationDone(){return !locInput();}
 async function typeSearch(inp,val){
  inp.focus();await sleep(200);
  try{document.execCommand('selectAll',false,null);document.execCommand('delete',false,null);document.execCommand('insertText',false,val);}catch(e){}
@@ -102,14 +124,23 @@ async function typeSearch(inp,val){
 }
 async function setLocation(name){
  var parts=name.split(',').map(function(p){return p.trim();}).filter(Boolean);
- var city=(parts[0]||name).toLowerCase(),queries=[name],i;
+ var city=(parts[0]||name).toLowerCase(),queries=[name],i,picked=false;
  if(parts.length>1)queries.push(parts[0]);
  for(var attempt=0;attempt<3;attempt++){
   if(!locInput()){
    var pill=null;
-   for(i=0;i<15;i++){pill=findClickable('location',true);if(pill)break;await sleep(400);}
-   if(!pill)return locationDone();
-   await tapEl(pill);await sleep(1500);
+   for(i=0;i<15;i++){pill=findLocBtn();if(pill)break;await sleep(400);}
+   if(!pill){
+    if(picked)return true;
+    prog('Location icon not found. Buttons: '+btnLabels());
+    return false;
+   }
+   await tapEl(pill);await sleep(1000);
+   // some accounts show a small menu first (e.g. Check in) - open it if the search box did not appear
+   if(!locInput()){
+    var again=findLocBtn();
+    if(again&&again!==pill){await tapEl(again);await sleep(1000);}
+   }
   }
   var inp=null;
   for(i=0;i<20;i++){inp=locInput();if(inp)break;await sleep(400);}
@@ -125,11 +156,11 @@ async function setLocation(name){
    }
    if(!cand.length)continue;
    var idx=chooseOption(cand,name);
-   await tapEl(cand[idx]);await sleep(1200);
+   await tapEl(cand[idx]);picked=true;await sleep(800);
    for(i=0;i<10;i++){if(locationDone())return true;await sleep(400);}
   }
  }
- return locationDone();
+ return locationDone()&&picked;
 }
 
 async function setText(text){
@@ -217,31 +248,31 @@ async function doPost(){
 
 (async function(){
  try{
-  await sleep(2500);
+  await sleep(1500);
   prog('Opening composer...');
   var ed=null,i;
   for(i=0;i<40;i++){
    ed=findEditor();if(ed)break;
    var op=findClickable("what's on your mind",false);
    if(op){await tapEl(op);}
-   await sleep(1500);
+   await sleep(1000);
   }
   if(!ed){prog('Composer not found (is the account logged in?)');try{B.done(TAB,false);}catch(e){}return;}
-  await hs(500,900);
+  await hs(300,600);
   if(D.locations&&D.locations.length>0){
    var loc=D.locations[TAB%D.locations.length];
    prog('Location: '+loc);
    var lok=await setLocation(loc);
    if(!lok){prog('Location could not be selected - this tab stopped');try{B.done(TAB,false);}catch(e){}return;}
    prog('Location set');
-   await hs(700,1100);
+   await hs(400,700);
   }
   var caps=(D.description||'').split(/\n\s*-{3,}\s*\n/).map(function(c){return c.trim();}).filter(Boolean);
-  if(caps.length){prog('Caption...');await setText(caps[TAB%caps.length]);await hs(500,900);}
+  if(caps.length){prog('Caption...');await setText(caps[TAB%caps.length]);await hs(300,600);}
   prog('Photos...');
   var pok=await addPhotos();
   if(!pok){prog('Photo could not be added - NOT posted');try{B.done(TAB,false);}catch(e){}return;}
-  await sleep(2000);
+  await sleep(1200);
   var ok=false;
   if(D.autoPublish!==false){
    prog('Waiting for post turn...');
