@@ -250,14 +250,22 @@ async function doPost(){
  try{
   await sleep(1500);
   prog('Opening composer...');
-  var ed=null,i;
-  for(i=0;i<40;i++){
+  var ed=null,i,rl=0;
+  try{rl=parseInt(sessionStorage.getItem('__mpRl')||'0')||0;}catch(e){}
+  for(i=0;i<100;i++){
    ed=findEditor();if(ed)break;
    var op=findClickable("what's on your mind",false);
    if(op){await tapEl(op);}
+   else if(i===30&&rl<2){
+    // page still showing grey placeholders: reload it (script restarts by itself after the reload)
+    try{sessionStorage.setItem('__mpRl',String(rl+1));}catch(e){}
+    prog('Page is not loading - reloading...');
+    location.reload();
+    await sleep(120000);return;
+   }
    await sleep(1000);
   }
-  if(!ed){prog('Composer not found (is the account logged in?)');try{B.done(TAB,false);}catch(e){}return;}
+  if(!ed){prog('Composer not found - page did not load (check internet / login)');try{B.done(TAB,false);}catch(e){}return;}
   await hs(300,600);
   if(D.locations&&D.locations.length>0){
    var loc=D.locations[TAB%D.locations.length];
