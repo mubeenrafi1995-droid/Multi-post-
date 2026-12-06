@@ -1,8 +1,8 @@
-name: Unpack and Build APK
+name: Build MultiPost APK
 on:
-  workflow_dispatch:
   push:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -10,26 +10,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack zip
+      - name: Restore fixed signing key
         run: |
-          if ls *.zip >/dev/null 2>&1; then
-            for z in *.zip; do unzip -q -o "$z" -d _unz; done
-            rm -f *.zip
-            top=$(find _unz -mindepth 1 -maxdepth 1 -type d | head -n1)
-            cp -r "$top"/app "$top"/build.gradle.kts "$top"/settings.gradle.kts "$top"/gradle.properties "$top"/debug.keystore.b64 .
-            rm -rf _unz
-            git config user.name "github-actions"
-            git config user.email "actions@github.com"
-            git add -A
-            git commit -m "Unpack project"
-            git push
+          if [ ! -f debug.keystore.b64 ]; then
+            echo "::error::debug.keystore.b64 is missing - build stopped"
+            exit 1
           fi
-      - name: Restore signing key
-        run: |
           mkdir -p ~/.android
-          if [ -f debug.keystore.b64 ]; then
-            base64 -d debug.keystore.b64 > ~/.android/debug.keystore
-          fi
+          base64 -d debug.keystore.b64 > ~/.android/debug.keystore
+          echo "Fixed signing key restored"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -38,14 +27,18 @@ jobs:
         with:
           gradle-version: 8.7
       - run: gradle assembleDebug
+      - name: Show APK signature
+        run: |
+          AS=$(ls -d $ANDROID_HOME/build-tools/*/apksigner | tail -1)
+          $AS verify --print-certs app/build/outputs/apk/debug/app-debug.apk | head -3
       - uses: actions/upload-artifact@v4
         with:
-          name: APK
+          name: MultiPost-apk
           path: app/build/outputs/apk/debug/*.apk
       - name: Publish APK as a release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Build ${{ github.run_number }}
+          name: MultiPost build ${{ github.run_number }}
           files: app/build/outputs/apk/debug/*.apk
           make_latest: true
