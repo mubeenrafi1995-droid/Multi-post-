@@ -11,6 +11,7 @@ try{Object.defineProperty(document,'visibilityState',{get:function(){return 'vis
 function sleep(ms){return new Promise(function(r,j){setTimeout(function(){if(window.__lfyStop){j(new Error("stopped"));}else{r();}},ms);})}
 function hs(a,b){return sleep(Math.floor(Math.random()*(b-a+1))+a)}
 function prog(m){try{B.progress(TAB,m)}catch(e){}}
+function fail(m){try{B.fail(TAB,m);}catch(e){try{B.progress(TAB,m);B.done(TAB,false);}catch(x){}}}
 function vis(el){return !!el&&el.offsetParent!==null&&el.getBoundingClientRect().width>0;}
 function txt(el){return (el.innerText||el.textContent||'').replace(/\u2019/g,"'").trim();}
 function off(el){return !!el&&(el.getAttribute('aria-disabled')==='true'||el.disabled===true);}
@@ -229,11 +230,16 @@ async function setText(text){
  return false;
 }
 
-function photoShown(){
- if(document.querySelector('img[src^="blob:"],img[src^="data:image"]'))return true;
- return !!document.querySelector('[aria-label*="Remove photo" i],[aria-label*="Remove image" i],[aria-label*="Remove video" i],[aria-label*="Remove attachment" i]');
+function previewCount(){
+ var r=R(),n=0,imgs=r.querySelectorAll('img'),i;
+ for(i=0;i<imgs.length;i++){
+  var im=imgs[i];if(inTop(im))continue;
+  var src=im.src||'',bb=im.getBoundingClientRect();
+  if((src.indexOf('blob:')===0&&bb.width>=40)||(bb.width>=100&&bb.height>=100))n++;
+ }
+ n+=r.querySelectorAll('[aria-label*="Remove photo" i],[aria-label*="Remove image" i],[aria-label*="Remove video" i],[aria-label*="Remove attachment" i]').length;
+ return n;
 }
-function imgCount(){return document.querySelectorAll('img').length;}
 function findPhotoInput(){
  var all=document.querySelectorAll('input[type="file"]'),good=[],i;
  for(i=0;i<all.length;i++){var ac=(all[i].accept||'');if(ac.indexOf('image')>-1||ac.indexOf('video')>-1||all[i].hasAttribute('multiple'))good.push(all[i]);}
@@ -241,6 +247,17 @@ function findPhotoInput(){
  var ed=findEditor();
  if(ed){var p=ed;for(var d=0;d<25&&p;d++){for(i=0;i<good.length;i++){if(p.contains(good[i]))return good[i];}p=p.parentElement;}}
  return good[good.length-1];
+}
+function findPhotoBtn(){
+ var c=R().querySelectorAll('[aria-label],[role="button"]'),best=null,i;
+ for(i=0;i<c.length;i++){var el=c[i];if(!vis(el)||inTop(el)||el.tagName==='INPUT')continue;
+  var a=(el.getAttribute('aria-label')||'').toLowerCase().trim();
+  if(/^(photo\/video|photo|photos|photos\/videos|add photos?(\/videos?)?)$/.test(a)){
+   if(el.getAttribute('role')==='button'||el.tagName==='BUTTON')return el;
+   if(!best)best=el;
+  }
+ }
+ return best;
 }
 async function addPhotos(){
  var n=0;try{n=B.imageCount();}catch(e){}
@@ -251,11 +268,16 @@ async function addPhotos(){
   for(q=0;q<b.length;q++)u[q]=b.charCodeAt(q);
   files.push(new File([u],'post_'+(TAB+1)+'_'+(j+1)+'.jpg',{type:'image/jpeg'}));
  }
- var before=imgCount();
- async function waitConfirm(sec){for(var w=0;w<sec*2;w++){await sleep(500);if(photoShown()||imgCount()>before)return true;}return false;}
+ var before=previewCount();
+ async function waitConfirm(sec){for(var w=0;w<sec*2;w++){await sleep(500);if(previewCount()>before)return true;}return false;}
  for(var attempt=0;attempt<2;attempt++){
   var inp=null;
-  for(var k=0;k<20;k++){inp=findPhotoInput();if(inp)break;await sleep(500);}
+  for(var k=0;k<4;k++){inp=findPhotoInput();if(inp)break;await sleep(400);}
+  if(!inp){
+   var pb=findPhotoBtn();
+   if(pb){prog('Photo: opening photo area...');await tapEl(pb);await sleep(1000);}
+   for(k=0;k<20;k++){inp=findPhotoInput();if(inp)break;await sleep(500);}
+  }
   if(inp){
    var dt=new DataTransfer();files.forEach(function(f){dt.items.add(f);});
    inp.files=dt.files;
@@ -281,8 +303,15 @@ function findPostBtn(){
   if(t==='post'||a==='post')found=el;}
  return found;
 }
+function findNextBtn(){
+ var c=R().querySelectorAll('div[role="button"],button'),found=null;
+ for(var i=0;i<c.length;i++){var el=c[i];if(!vis(el))continue;
+  var t=txt(el).toLowerCase(),a=(el.getAttribute('aria-label')||'').toLowerCase();
+  if(t==='next'||a==='next')found=el;}
+ return found;
+}
 async function doPost(){
- var t0=Date.now(),clicks=0;
+ var t0=Date.now(),clicks=0,nexted=0;
  while(Date.now()-t0<90000){
   var b=findPostBtn();
   if(b&&!off(b)){
@@ -291,6 +320,8 @@ async function doPost(){
    for(var i=0;i<40;i++){await sleep(500);if(!findEditor())return true;}
    continue;
   }
+  var nb=findNextBtn();
+  if(nb&&!off(nb)&&nexted<2){nexted++;prog('Next...');await hs(300,600);await tapEl(nb);await sleep(1500);continue;}
   await sleep(400);
  }
  return false;
@@ -315,26 +346,27 @@ async function doPost(){
    }
    await sleep(1000);
   }
-  if(!ed){prog('Composer not found - page did not load (check internet / login)');try{B.done(TAB,false);}catch(e){}return;}
+  if(!ed){fail('Composer not found - page did not load (check internet / login)');return;}
   ROOT=ed.closest('[role="dialog"]')||null;
   await hs(300,600);
   prog('Checking composer...');
   var rem=await clearExtras(ed);
   if(rem>0){prog('Removed '+rem+' extra item(s)');await hs(400,700);}
   ed=findEditor()||ed;
+  prog('Photos...');
+  var pok=await addPhotos();
+  if(!pok){fail('Photo could not be added - NOT posted');return;}
+  await hs(400,700);
   var caps=(D.description||'').split(/\n\s*-{3,}\s*\n/).map(function(c){return c.trim();}).filter(Boolean);
   if(caps.length){prog('Description...');await setText(caps[TAB%caps.length]);await hs(300,600);}
   if(D.locations&&D.locations.length>0){
    var loc=D.locations[TAB%D.locations.length];
    prog('Location: '+loc);
    var lok=await setLocation(loc);
-   if(!lok){prog('Location could not be selected - this tab stopped');try{B.done(TAB,false);}catch(e){}return;}
+   if(!lok){fail('Location could not be selected - this tab stopped');return;}
    prog('Location set');
    await hs(400,700);
   }
-  prog('Photos...');
-  var pok=await addPhotos();
-  if(!pok){prog('Photo could not be added - NOT posted');try{B.done(TAB,false);}catch(e){}return;}
   await sleep(1200);
   var ok=false;
   if(D.autoPublish!==false){
@@ -345,6 +377,7 @@ async function doPost(){
    ok=await doPost();
    try{B.unlock(TAB);}catch(e){}
   }
+  if(!ok&&D.autoPublish!==false){fail('Next/Post could not be completed');return;}
   try{B.done(TAB,ok);}catch(e){}
  }catch(e){try{B.unlock(TAB);}catch(x){}}
 })();
