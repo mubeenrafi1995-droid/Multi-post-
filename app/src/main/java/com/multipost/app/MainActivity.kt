@@ -652,6 +652,11 @@ class MainActivity : AppCompatActivity() {
         fun done(tab: Int, ok: Boolean) {
             runOnUiThread { finishTab(tab, ok, "") }
         }
+
+        @JavascriptInterface
+        fun fail(tab: Int, msg: String) {
+            runOnUiThread { finishTab(tab, false, " - " + msg.take(120)) }
+        }
     }
 
     private fun confirmClosePostTabs() {
