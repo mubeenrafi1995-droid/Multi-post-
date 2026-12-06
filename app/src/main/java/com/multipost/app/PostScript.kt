@@ -22,8 +22,11 @@ function findClickable(label,exact){
   if(exact?(t===l||a===l):(t.indexOf(l)===0||a.indexOf(l)===0))return el;}
  return null;
 }
+var ROOT=null;
+function R(){return (ROOT&&ROOT.isConnected)?ROOT:document;}
+function inTop(el){return !!(el.closest&&el.closest('[role="banner"],[role="navigation"]'));}
 function findLocBtn(){
- var c=document.querySelectorAll('div[role="button"],button,span[role="button"],a[role="button"],div[role="menuitem"],[aria-label]'),i,best=null;
+ var c=R().querySelectorAll('div[role="button"],button,span[role="button"],a[role="button"],div[role="menuitem"],[aria-label]'),i,best=null;
  for(i=0;i<c.length;i++){var el=c[i];
   if(!vis(el)||el.tagName==='INPUT'||el.getAttribute('contenteditable')==='true'||el.getAttribute('role')==='textbox')continue;
   var a=(el.getAttribute('aria-label')||'').replace(/\u2019/g,"'").toLowerCase().trim(),t=txt(el).toLowerCase();
@@ -38,7 +41,7 @@ function findLocBtn(){
  return best;
 }
 function btnLabels(){
- var c=document.querySelectorAll('div[role="button"],button,[aria-label]'),o=[],seen={};
+ var c=R().querySelectorAll('div[role="button"],button,[aria-label]'),o=[],seen={};
  for(var i=0;i<c.length&&o.length<25;i++){var el=c[i];if(!vis(el))continue;
   var a=(el.getAttribute('aria-label')||txt(el)||'').trim().slice(0,25);
   if(a&&!seen[a]){seen[a]=1;o.push(a);}}
@@ -88,9 +91,10 @@ function pickBest(options,typed){
  return 0;
 }
 function locInput(){
- var c=document.querySelectorAll('input[type="search"],input[type="text"],input:not([type])');
- for(var i=0;i<c.length;i++){var el=c[i];if(!vis(el))continue;
+ var c=R().querySelectorAll('input[type="search"],input[type="text"],input:not([type])');
+ for(var i=0;i<c.length;i++){var el=c[i];if(!vis(el)||inTop(el))continue;
   var h=((el.getAttribute('placeholder')||'')+' '+(el.getAttribute('aria-label')||'')).toLowerCase();
+  if(/search facebook|search messenger/.test(h))continue;
   if(/loc|where|search|city|place/.test(h))return el;}
  return null;
 }
@@ -122,6 +126,49 @@ async function typeSearch(inp,val){
  }
  inp.dispatchEvent(new Event('change',{bubbles:true}));
 }
+async function clearExtras(ed){
+ var removed=0,k,i;
+ for(k=0;k<12;k++){
+  var hit=null,c=R().querySelectorAll('[aria-label]');
+  for(i=0;i<c.length;i++){var el=c[i];
+   if(!vis(el))continue;
+   var a=(el.getAttribute('aria-label')||'').toLowerCase().trim();
+   if(/^remove(\b|$)/.test(a)&&!el.contains(ed)){hit=el;break;}
+  }
+  if(!hit){
+   // a WhatsApp (or similar) chip: click the small X inside the same chip
+   var all=R().querySelectorAll('div,span,a,button');
+   for(i=0;i<all.length&&!hit;i++){
+    var e2=all[i];
+    if(!vis(e2)||e2.contains(ed)||ed.contains(e2))continue;
+    var t=txt(e2).toLowerCase();
+    if(t.length>0&&t.length<40&&t.indexOf('whatsapp')>-1&&e2.children.length<4){
+     var box=e2,n=0;
+     while(box&&n<4&&box!==R()&&!box.contains(ed)){
+      var xs=box.querySelectorAll('[aria-label],[role="button"]');
+      for(var j=0;j<xs.length;j++){
+       var xl=(xs[j].getAttribute('aria-label')||txt(xs[j])||'').toLowerCase().trim();
+       if(vis(xs[j])&&(/^(remove|close|delete|dismiss|cancel)\b/.test(xl)||xl==='x'||xl==='\u00d7'||xl==='\u2715')){hit=xs[j];break;}
+      }
+      if(hit)break;
+      box=box.parentElement;n++;
+     }
+    }
+   }
+  }
+  if(!hit)break;
+  await tapEl(hit);removed++;await sleep(500);
+ }
+ return removed;
+}
+async function openMore(){
+ var c=R().querySelectorAll('[aria-label],[role="button"]'),i;
+ for(i=0;i<c.length;i++){var el=c[i];if(!vis(el)||inTop(el))continue;
+  var a=(el.getAttribute('aria-label')||'').toLowerCase().trim();
+  if(/^(more|see more|more options|add to your post)$/.test(a)||/^(\u2026|\.\.\.|\u22ef)$/.test(txt(el))){await tapEl(el);await sleep(700);return true;}
+ }
+ return false;
+}
 async function setLocation(name){
  var parts=name.split(',').map(function(p){return p.trim();}).filter(Boolean);
  var city=(parts[0]||name).toLowerCase(),queries=[name],i,picked=false;
@@ -129,7 +176,10 @@ async function setLocation(name){
  for(var attempt=0;attempt<3;attempt++){
   if(!locInput()){
    var pill=null;
-   for(i=0;i<15;i++){pill=findLocBtn();if(pill)break;await sleep(400);}
+   for(i=0;i<8;i++){pill=findLocBtn();if(pill)break;await sleep(400);}
+   if(!pill&&await openMore()){
+    for(i=0;i<8;i++){pill=findLocBtn();if(pill)break;await sleep(400);}
+   }
    if(!pill){
     if(picked)return true;
     prog('Location icon not found. Buttons: '+btnLabels());
@@ -266,7 +316,14 @@ async function doPost(){
    await sleep(1000);
   }
   if(!ed){prog('Composer not found - page did not load (check internet / login)');try{B.done(TAB,false);}catch(e){}return;}
+  ROOT=ed.closest('[role="dialog"]')||null;
   await hs(300,600);
+  prog('Checking composer...');
+  var rem=await clearExtras(ed);
+  if(rem>0){prog('Removed '+rem+' extra item(s)');await hs(400,700);}
+  ed=findEditor()||ed;
+  var caps=(D.description||'').split(/\n\s*-{3,}\s*\n/).map(function(c){return c.trim();}).filter(Boolean);
+  if(caps.length){prog('Description...');await setText(caps[TAB%caps.length]);await hs(300,600);}
   if(D.locations&&D.locations.length>0){
    var loc=D.locations[TAB%D.locations.length];
    prog('Location: '+loc);
@@ -275,8 +332,6 @@ async function doPost(){
    prog('Location set');
    await hs(400,700);
   }
-  var caps=(D.description||'').split(/\n\s*-{3,}\s*\n/).map(function(c){return c.trim();}).filter(Boolean);
-  if(caps.length){prog('Caption...');await setText(caps[TAB%caps.length]);await hs(300,600);}
   prog('Photos...');
   var pok=await addPhotos();
   if(!pok){prog('Photo could not be added - NOT posted');try{B.done(TAB,false);}catch(e){}return;}
