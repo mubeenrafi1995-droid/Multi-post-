@@ -296,33 +296,56 @@ async function addPhotos(){
  return false;
 }
 
-function findPostBtn(){
- var c=document.querySelectorAll('div[role="button"],button'),found=null;
- for(var i=0;i<c.length;i++){var el=c[i];if(!vis(el))continue;
-  var t=txt(el).toLowerCase(),a=(el.getAttribute('aria-label')||'').toLowerCase();
-  if(t==='post'||a==='post')found=el;}
- return found;
+function findBtn(re){
+ var scopes=[R(),document],si,i,c,el,t,a;
+ for(si=0;si<scopes.length;si++){
+  c=scopes[si].querySelectorAll('div[role="button"],button,span[role="button"],a[role="button"]');
+  var found=null;
+  for(i=0;i<c.length;i++){el=c[i];if(!vis(el))continue;
+   t=txt(el).toLowerCase().split('\n')[0].trim();a=(el.getAttribute('aria-label')||'').toLowerCase().trim();
+   if(re.test(t)||re.test(a))found=el;
+  }
+  if(found)return found;
+  c=scopes[si].querySelectorAll('[aria-label]');
+  for(i=0;i<c.length;i++){el=c[i];if(!vis(el))continue;
+   a=(el.getAttribute('aria-label')||'').toLowerCase().trim();
+   if(re.test(a))return el;
+  }
+ }
+ return null;
 }
-function findNextBtn(){
- var c=R().querySelectorAll('div[role="button"],button'),found=null;
- for(var i=0;i<c.length;i++){var el=c[i];if(!vis(el))continue;
-  var t=txt(el).toLowerCase(),a=(el.getAttribute('aria-label')||'').toLowerCase();
-  if(t==='next'||a==='next')found=el;}
- return found;
+var RE_POST=/^(post|share now|publish)$/,RE_NEXT=/^next$/;
+function findPostBtn(){return findBtn(RE_POST);}
+function findNextBtn(){return findBtn(RE_NEXT);}
+async function clickNext(){
+ var nb=findNextBtn();
+ if(!nb)return false;
+ for(var m=0;m<3;m++){
+  if(m===0)await tapEl(nb);
+  else if(m===1)await realClick(nb);
+  else{try{nb.click();}catch(e){}}
+  for(var i=0;i<14;i++){
+   await sleep(500);
+   if(!findNextBtn()||findPostBtn())return true;
+  }
+  nb=findNextBtn();if(!nb)return true;
+ }
+ return false;
 }
 async function doPost(){
  var t0=Date.now(),clicks=0,nexted=0;
- while(Date.now()-t0<90000){
+ while(Date.now()-t0<120000){
   var b=findPostBtn();
   if(b&&!off(b)){
    if(clicks>=2)break;clicks++;
+   prog('Clicking Post...');
    await hs(300,600);await tapEl(b);
-   for(var i=0;i<40;i++){await sleep(500);if(!findEditor())return true;}
+   for(var i=0;i<50;i++){await sleep(500);if(!findEditor())return true;}
    continue;
   }
   var nb=findNextBtn();
-  if(nb&&!off(nb)&&nexted<2){nexted++;prog('Next...');await hs(300,600);await tapEl(nb);await sleep(1500);continue;}
-  await sleep(400);
+  if(nb&&!off(nb)&&nexted<3){nexted++;prog('Clicking Next...');await hs(300,600);await clickNext();await sleep(800);continue;}
+  await sleep(500);
  }
  return false;
 }
@@ -377,7 +400,7 @@ async function doPost(){
    ok=await doPost();
    try{B.unlock(TAB);}catch(e){}
   }
-  if(!ok&&D.autoPublish!==false){fail('Next/Post could not be completed');return;}
+  if(!ok&&D.autoPublish!==false){fail('Next/Post failed. Buttons: '+btnLabels());return;}
   try{B.done(TAB,ok);}catch(e){}
  }catch(e){try{B.unlock(TAB);}catch(x){}}
 })();
