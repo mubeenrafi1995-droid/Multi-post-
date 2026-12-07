@@ -655,7 +655,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun fail(tab: Int, msg: String) {
-            runOnUiThread { finishTab(tab, false, " - " + msg.take(120)) }
+            runOnUiThread { finishTab(tab, false, " - " + msg.take(240)) }
         }
     }
 
